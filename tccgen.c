@@ -130,6 +130,13 @@ static void init_prec(void);
 #endif
 
 static void block(int flags);
+
+/* ';' is optional before a newline, '}' or the end of file */
+static void skip_semi(void)
+{
+    if (tok == ';' || !(tok_nl || tok == '}' || tok == TOK_EOF))
+        skip(';');
+}
 #define STMT_EXPR 1
 #define STMT_COMPOUND 2
 
@@ -6250,6 +6257,11 @@ special_math_val:
     
     /* post operations */
     while (1) {
+        /* new statement, except for "func\n(args)" */
+        if (tok_nl == 2 && !(tok == '(' && ((vtop->type.t & VT_BTYPE) == VT_FUNC
+            || ((vtop->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR
+                && (pointed_type(&vtop->type)->t & VT_BTYPE) == VT_FUNC))))
+            break;
         if (tok == TOK_INC || tok == TOK_DEC) {
             inc(1, tok);
             next();
@@ -6618,7 +6630,7 @@ static void expr_landor(int op);
 static void expr_infix(int p)
 {
     int t = tok, p2;
-    while ((p2 = precedence(t)) >= p) {
+    while (tok_nl != 2 && (p2 = precedence(t)) >= p) {
         if (t == TOK_LOR || t == TOK_LAND) {
             expr_landor(t);
         } else {
@@ -7340,7 +7352,7 @@ again:
 
     } else if (t == TOK_RETURN) {
         b = (func_vt.t & VT_BTYPE) != VT_VOID;
-        if (tok != ';') {
+        if (tok != ';' && tok != '}' && (b || !tok_nl)) {
             gexpr();
             if (b) {
                 gen_assign_cast(&func_vt);
@@ -7358,7 +7370,7 @@ again:
         leave_scope(root_scope);
         if (b)
             gfunc_return(&func_vt);
-        skip(';');
+        skip_semi();
         /* jump unless last stmt in top-level block */
         if (tok != '}' || local_scope != 1)
             rsym = gjmp(rsym);
@@ -7375,7 +7387,7 @@ again:
         else
             leave_scope(loop_scope);
         *cur_scope->bsym = gjmp(*cur_scope->bsym);
-        skip(';');
+        skip_semi();
 
     } else if (t == TOK_CONTINUE) {
         /* compute jump */
@@ -7383,7 +7395,7 @@ again:
             tcc_error("cannot continue");
         leave_scope(loop_scope);
         *cur_scope->csym = gjmp(*cur_scope->csym);
-        skip(';');
+        skip_semi();
 
     } else if (t == TOK_FOR) {
         new_scope(&o);
@@ -7431,7 +7443,7 @@ again:
 	gexpr();
         c = gvtst(0, 0);
         skip(')');
-        skip(';');
+        skip_semi();
 	gsym_addr(c, d);
         gsym(a);
         prev_scope_s(&o);
@@ -7543,7 +7555,7 @@ again:
         } else {
             expect("label identifier");
         }
-        skip(';');
+        skip_semi();
 
     } else if (t == TOK_ASM1 || t == TOK_ASM2 || t == TOK_ASM3) {
         asm_instr();
@@ -7598,7 +7610,7 @@ again:
                     gexpr();
                     vpop();
                 }
-                skip(';');
+                skip_semi();
             }
         }
     }
@@ -9100,7 +9112,7 @@ static int decl(int l)
                 if (tok != ',') {
                     if (l == VT_JMP)
                         return has_init ? v : 1;
-                    skip(';');
+                    skip_semi();
                     break;
                 }
                 next();

@@ -28,6 +28,8 @@
 /* global variables */
 
 ST_DATA int tok_flags;
+ST_DATA int tok_nl;
+static int tok_paren; /* () and [] nesting, for tok_nl */
 ST_DATA int parse_flags;
 
 ST_DATA struct BufferedFile *file;
@@ -1146,7 +1148,7 @@ ST_FUNC void tok_str_add_tok(TokenString *s)
     /* save line number info */
     if (file->line_num != s->last_line_num) {
         s->last_line_num = file->line_num;
-        cval.i = s->last_line_num;
+        cval.i = s->last_line_num | tok_nl << 29;
         tok_str_add2(s, TOK_LINENUM, &cval);
     }
     tok_str_add2(s, tok, &tokc);
@@ -2626,7 +2628,9 @@ maybe_newline:
             (parse_flags & PARSE_FLAG_PREPROCESS)) {
             tok_flags &= ~TOK_FLAG_BOL;
             file->buf_ptr = p;
+            c = tok_paren;
             preprocess(tok_flags & TOK_FLAG_BOF);
+            tok_paren = c;
             p = file->buf_ptr;
             goto maybe_newline;
         } else {
@@ -2941,6 +2945,18 @@ maybe_newline:
         tcc_error("unrecognized character \\x%02x", c);
         break;
     }
+    /* HACK for optional ';': "\n*p" starts a new statement, "\n* p" continues.
+       'c' is the char after a one-char operator here */
+    tok_nl = (tok_flags & TOK_FLAG_BOL) && !tok_paren;
+    if (tok_nl && c > ' ' && (tok == '*' || tok == '&' || tok == '+' || tok == '-'
+                              || tok == '(' || tok == TOK_INC || tok == TOK_DEC))
+        tok_nl = 2;
+    if (tok == '(' || tok == '[')
+        tok_paren++;
+    else if (tok == '{' || tok == '}')
+        tok_paren = 0;
+    else if ((tok == ')' || tok == ']') && tok_paren)
+        tok_paren--;
     tok_flags = 0;
 keep_tok_flags:
     file->buf_ptr = p;
@@ -3469,14 +3485,16 @@ static int macro_subst(
 /* return next token with macro substitution */
 ST_FUNC void next(void)
 {
-    int t;
+    int t, nl;
     while (macro_ptr) {
+        tok_nl = 0;
 redo:
         t = *macro_ptr;
         if (TOK_HAS_VALUE(t)) {
             tok_get(&tok, &macro_ptr, &tokc);
             if (t == TOK_LINENUM) {
-                file->line_num = tokc.i;
+                file->line_num = tokc.i & 0x1fffffff;
+                tok_nl = tokc.i >> 29;
                 goto redo;
             }
             goto convert;
@@ -3495,6 +3513,8 @@ redo:
             }
         }
         tok = t;
+        if (tok_nl && t == '(') /* macro like errno */
+            tok_nl = 2;
         return;
     }
 
@@ -3505,7 +3525,9 @@ redo:
         Sym *s = define_find(t);
         if (s) {
             Sym *nested_list = NULL;
+            nl = tok_nl;
             macro_subst_tok(&tokstr_buf, &nested_list, s);
+            tok_nl = nl;
             tok_str_add(&tokstr_buf, 0);
             begin_macro(&tokstr_buf, 0);
             goto redo;

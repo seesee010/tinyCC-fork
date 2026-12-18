@@ -1352,6 +1352,7 @@ ST_DATA CValue tokc;
 ST_DATA const int *macro_ptr;
 ST_DATA int parse_flags;
 ST_DATA int tok_flags;
+ST_DATA int tok_nl; /* newline before tok: 1 = yes, 2 = and tok looks like a prefix operator */
 ST_DATA CString tokcstr; /* current parsed string, if any */
 
 /* display benchmark infos */
